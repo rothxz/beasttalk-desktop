@@ -158,7 +158,8 @@ jobs:
         run: |
           app=macos/build/release/BeastTalk.app
           codesign --verify --deep --strict "$app"
-          lipo "$app/Contents/MacOS/nitroapp" -verify_arch "$ARCH"
+          program=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$program" -verify_arch "$ARCH"
           # What an installed app updates itself from.
           ditto -c -k --keepParent "$app" "dist/BeastTalk-$VERSION-$ARCH.zip"
           # Gatekeeper, as on a user's Mac.
