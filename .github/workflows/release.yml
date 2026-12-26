@@ -1,0 +1,319 @@
+# Builds BeastTalk for macOS and Windows. This repository is public and the
+# app's source isn't: the jobs check it out from rothxz/beasttalk.
+#
+# Started by hand only (Actions › Build › Run workflow):
+#
+# - ref `beasttalk-v1.0.5`, a tag of the app's repository: a release. All
+#   platforms, signed, in a draft release here. Publishing that draft makes
+#   the downloads public. Sending the update to installed apps is a separate
+#   step on our own computer, whose keys are never on GitHub.
+# - ref `desktop`, or any other branch or commit: a test build, kept for three
+#   days as artifacts of the run, which anyone signed in to GitHub can download.
+#
+# Everything a run prints and keeps is public, so:
+#
+# - compilers and tests write to files, not the log: they quote source code. A
+#   failed step shows only the error messages (scripts/errors.sh).
+# - those files, the source maps and the symbols are kept only encrypted
+#   (scripts/seal.sh).
+# - no pull request starts a workflow here: one that did could read secrets.
+# - each secret goes only to the step that needs it, and actions are pinned
+#   to commits.
+#
+# Secrets, in the `release` environment (Settings › Environments):
+#
+#   SOURCE_TOKEN                    required: a fine-grained token that may
+#                                   only read the contents of rothxz/beasttalk
+#   NITRO_PUBLIC_SUPABASE_URL, NITRO_PUBLIC_SUPABASE_ANON_KEY
+#                                   required: the app's public configuration
+#   NITRO_PUBLIC_KLIPY_API_KEY      GIFs and stickers
+#   NITRO_PUBLIC_CONFIG_BACKEND     only if it isn't `supabase`
+#   MAC_CSC_LINK, MAC_CSC_KEY_PASSWORD
+#                                   sign the Mac app; a release needs them
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_APP_SPECIFIC_PASSWORD
+#                                   notarize it; a release needs them
+#   WIN_SIGN_PFX, WIN_SIGN_PASSWORD sign the Windows app; optional
+#   DEBUG_PASSWORD                  encrypts logs and debug files; without it
+#                                   they are thrown away
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "A tag (beasttalk-v1.0.5) makes a release; a branch or commit, a test build"
+        type: string
+        required: true
+        default: desktop
+      platforms:
+        description: Platforms to build (a release needs all)
+        type: choice
+        default: all
+        options: [all, macos, windows]
+
+concurrency:
+  group: build-${{ inputs.ref }}
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: rothxz/beasttalk
+
+jobs:
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 5
+    outputs:
+      commit: ${{ steps.check.outputs.commit }}
+      version: ${{ steps.check.outputs.version }}
+      release: ${{ steps.check.outputs.release }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find the commit and its version
+        id: check
+        env:
+          REF: ${{ inputs.ref }}
+          PLATFORMS: ${{ inputs.platforms }}
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/check.sh
+
+  macos:
+    name: macOS (${{ matrix.arch }})
+    needs: check
+    if: inputs.platforms != 'windows'
+    # The only GitHub image with Xcode 27, which the app needs (Swift 6.4).
+    runs-on: xcode-27
+    environment: release
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x86_64]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.0.app/Contents/Developer
+      VERSION: ${{ needs.check.outputs.version }}
+      RELEASE: ${{ needs.check.outputs.release }}
+      ARCH: ${{ matrix.arch }}
+      HAS_CERTIFICATE: ${{ secrets.MAC_CSC_LINK != '' }}
+      HAS_NOTARY: ${{ secrets.APPLE_ID != '' && secrets.APPLE_TEAM_ID != '' && secrets.APPLE_APP_SPECIFIC_PASSWORD != '' }}
+    steps:
+      # The app in the workspace, this repository in ci/.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.SOURCE }}
+          ref: ${{ needs.check.outputs.commit }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ci
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.13
+
+      - name: Check the settings
+        env:
+          NITRO_PUBLIC_SUPABASE_URL: ${{ secrets.NITRO_PUBLIC_SUPABASE_URL }}
+          NITRO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NITRO_PUBLIC_SUPABASE_ANON_KEY }}
+          NITRO_PUBLIC_KLIPY_API_KEY: ${{ secrets.NITRO_PUBLIC_KLIPY_API_KEY }}
+          NITRO_PUBLIC_CONFIG_BACKEND: ${{ secrets.NITRO_PUBLIC_CONFIG_BACKEND }}
+        run: bash ci/scripts/preflight.sh
+
+      - name: Install
+        run: bun install --frozen-lockfile > "$RUNNER_TEMP/logs/install.log" 2>&1
+
+      - name: Typecheck and test
+        run: |
+          bun run typecheck > "$RUNNER_TEMP/logs/typecheck.log" 2>&1
+          bun test tests > "$RUNNER_TEMP/logs/test.log" 2>&1
+
+      - name: Set up signing
+        if: env.HAS_CERTIFICATE == 'true'
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: bash ci/scripts/macos-signing.sh
+
+      - name: Build
+        run: |
+          args=(--arch "$ARCH" --output "dist/BeastTalk-$VERSION-$ARCH.dmg")
+          if [ -n "${SIGNING_IDENTITY:-}" ]; then args+=(--sign "$SIGNING_IDENTITY"); fi
+          if [ -n "${NOTARY_PROFILE:-}" ]; then args+=(--notarize "$NOTARY_PROFILE"); fi
+          bunx nitro-ui-macos package "${args[@]}" > "$RUNNER_TEMP/logs/build.log" 2>&1
+
+      - name: Check and zip the app
+        run: |
+          app=macos/build/release/BeastTalk.app
+          codesign --verify --deep --strict "$app"
+          lipo "$app/Contents/MacOS/nitroapp" -verify_arch "$ARCH"
+          # What an installed app updates itself from.
+          ditto -c -k --keepParent "$app" "dist/BeastTalk-$VERSION-$ARCH.zip"
+          # Gatekeeper, as on a user's Mac.
+          if [ -n "${NOTARY_PROFILE:-}" ]; then
+            spctl -a -vv -t exec "$app"
+            xcrun stapler validate dist/*.dmg
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BeastTalk-macOS-${{ matrix.arch }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Show the errors
+        if: failure()
+        run: bash ci/scripts/errors.sh
+
+      - name: Encrypt the logs and the source map
+        if: always()
+        env:
+          DEBUG_PASSWORD: ${{ secrets.DEBUG_PASSWORD }}
+        run: bash ci/scripts/seal.sh .nitro/macos/logs .nitro/macos/bundle/release/main.hbc.map
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: debug-macOS-${{ matrix.arch }}
+          path: ${{ runner.temp }}/debug.tgz.enc
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows (x64)
+    needs: check
+    if: inputs.platforms != 'macos'
+    # Visual Studio 2022 with Clang, CMake, Ninja, Python and Inno Setup.
+    runs-on: windows-2022
+    environment: release
+    timeout-minutes: 90
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      RELEASE: ${{ needs.check.outputs.release }}
+    steps:
+      # CRLF checkouts break the package patches and the files hashed for codegen.
+      - name: Set up Git
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.SOURCE }}
+          ref: ${{ needs.check.outputs.commit }}
+          token: ${{ secrets.SOURCE_TOKEN }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: ci
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          # nitro-ui-windows needs 1.4.4 or newer.
+          bun-version: 1.4.4
+
+      - name: Check the settings
+        shell: bash
+        env:
+          NITRO_PUBLIC_SUPABASE_URL: ${{ secrets.NITRO_PUBLIC_SUPABASE_URL }}
+          NITRO_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NITRO_PUBLIC_SUPABASE_ANON_KEY }}
+          NITRO_PUBLIC_KLIPY_API_KEY: ${{ secrets.NITRO_PUBLIC_KLIPY_API_KEY }}
+          NITRO_PUBLIC_CONFIG_BACKEND: ${{ secrets.NITRO_PUBLIC_CONFIG_BACKEND }}
+        run: bash ci/scripts/preflight.sh
+
+      - name: Install
+        shell: bash
+        run: bun install --frozen-lockfile > "$RUNNER_TEMP/logs/install.log" 2>&1
+
+      - name: Check the toolchain
+        run: bunx nitro-ui-windows doctor
+
+      # PowerShell: in Git's bash, its own link.exe comes before MSVC's.
+      - name: Build
+        shell: pwsh
+        run: |
+          bunx nitro-ui-windows build --release --symbols dist/symbols *> "$env:RUNNER_TEMP/logs/build.log"
+          exit $LASTEXITCODE
+
+      - name: Make the installer
+        shell: pwsh
+        env:
+          WIN_SIGN_PFX: ${{ secrets.WIN_SIGN_PFX }}
+          WIN_SIGN_PASSWORD: ${{ secrets.WIN_SIGN_PASSWORD }}
+        run: ./windows/installer/build.ps1
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BeastTalk-Windows-x64
+          path: dist/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Show the errors
+        if: failure()
+        shell: bash
+        run: bash ci/scripts/errors.sh
+
+      - name: Encrypt the logs, the symbols and the source map
+        if: always()
+        shell: bash
+        env:
+          DEBUG_PASSWORD: ${{ secrets.DEBUG_PASSWORD }}
+        run: bash ci/scripts/seal.sh .nitro/windows/logs dist/symbols .nitro/windows/bundle/release/main.hbc.map
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: debug-Windows-x64
+          path: ${{ runner.temp }}/debug.tgz.enc
+          if-no-files-found: ignore
+
+  draft:
+    name: Draft release
+    if: needs.check.outputs.release == 'true'
+    needs: [check, macos, windows]
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.ref }}
+      VERSION: ${{ needs.check.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: BeastTalk-*
+          path: dist
+          merge-multiple: true
+
+      # Into the draft, which only we see: they are commits of a private
+      # repository, to be edited before the release is published.
+      - name: Write the notes
+        env:
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: bash scripts/notes.sh > notes.md
+
+      - name: Create the draft
+        run: bash scripts/draft.sh
