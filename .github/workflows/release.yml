@@ -3,12 +3,13 @@
 #
 # Started by hand only (Actions › Build › Run workflow):
 #
-# - ref `beasttalk-v1.0.5`, a tag of the app's repository: a release. All
+# - ref `beasttalk-v<version>`, a tag of the app's repository: a release. All
 #   platforms, signed, in a draft release here. Publishing that draft makes
 #   the downloads public. Sending the update to installed apps is a separate
 #   step on our own computer, whose keys are never on GitHub.
 # - ref `desktop`, or any other branch or commit: a test build, kept for three
 #   days as artifacts of the run, which anyone signed in to GitHub can download.
+#   "Make draft release" (draft.yml) turns a good one into a release.
 #
 # Everything a run prints and keeps is public, so:
 #
@@ -36,15 +37,16 @@
 #   DEBUG_PASSWORD                  encrypts logs and debug files; without it
 #                                   they are thrown away
 name: Build
+# Says in the list of runs what each one makes.
+run-name: ${{ startsWith(inputs.ref, 'beasttalk-v') && 'Release' || 'Test build' }} · ${{ inputs.ref }} · ${{ inputs.platforms }}
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "A tag (beasttalk-v1.0.5) makes a release; a branch or commit, a test build"
+        description: "Release: its tag, beasttalk-v<version>. Test build: desktop"
         type: string
         required: true
-        default: desktop
       platforms:
         description: Platforms to build (a release needs all)
         type: choice

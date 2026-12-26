@@ -1,0 +1,46 @@
+# Makes a draft release from the newest successful Build run that has every
+# platform, without building again. For a build that was started as a test
+# (ref `desktop`) and turned out good. Nothing to fill in: the version is the
+# build's own, and the app must have a matching tag.
+name: Make draft release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: draft
+
+permissions:
+  contents: read
+
+jobs:
+  draft:
+    name: Draft release
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SOURCE: rothxz/beasttalk
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Collect the build's files
+        env:
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: bash scripts/collect.sh
+
+      # Commits of a private repository: only we see them until the release is
+      # published.
+      - name: Write the notes
+        env:
+          SOURCE_TOKEN: ${{ secrets.SOURCE_TOKEN }}
+        run: bash scripts/notes.sh > notes.md
+
+      - name: Create the draft
+        run: bash scripts/draft.sh
