@@ -9,11 +9,11 @@ A fast, free messenger for friends, groups and classes.<br>No ads and no trackin
 **[Download](#download)** · [Website](https://beasttalk.app) · [Help](https://beasttalk.app/support) · [Release notes](https://github.com/rothxz/beasttalk-desktop/releases)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/chats-dark.png">
-  <img src="assets/screenshots/chats-light.png" width="800" alt="The chat list beside an open class chat with a formula, a flashcard deck and a quiz">
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/mac-dark.webp">
+  <img src="assets/screenshots/mac-light.webp" width="860" alt="BeastTalk on a Mac: the chat list beside an open class chat with a flashcard deck and a quiz">
 </picture>
 
-<sub>Shown on iPad. BeastTalk also runs on iPhone and Android.</sub>
+<sub>BeastTalk on a Mac, with made-up people and chats.</sub>
 
 </div>
 
@@ -43,7 +43,7 @@ On your phone, get BeastTalk from the [App Store](https://apps.apple.com/kh/app/
 <img src="assets/screenshots/flashcards.png" width="190" alt="Studying a flashcard deck">
 <img src="assets/screenshots/scores.png" width="190" alt="The scores of a class">
 
-<sub>Shown on iPhone, with made-up people and chats.</sub>
+<sub>On iPhone. The same chats are on your phone and your computer.</sub>
 
 </div>
 
