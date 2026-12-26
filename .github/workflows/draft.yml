@@ -6,10 +6,6 @@ name: Make draft release
 
 on:
   workflow_dispatch:
-  # Once, for 1.0.4: removed by the next commit.
-  push:
-    branches: [main]
-    paths: [.github/workflows/draft.yml]
 
 concurrency:
   group: draft
